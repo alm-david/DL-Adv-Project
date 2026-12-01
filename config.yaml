@@ -1,0 +1,28 @@
+globals:
+  device: "cuda"
+  seed: 42
+
+wandb:
+  project: "DL-Adv-Project"
+  upload_ckpt: false
+
+train:
+  batch_size: 64
+  lr: 1.0e-4
+  num_epochs: 10
+  weight_decay: 0.0
+  grad_clip: 1.0
+  ema_decay: 0.999
+  log_every: 1000
+  ckpt_every: 10000
+
+models:
+  backbones: ["SiT-S/2", "SiT-S/8"]
+  REPA:
+    enabled: true
+
+  REG: 
+    enabled: true
+  ReDi:
+    enabled: true
+  align_coeff_schedules: []
