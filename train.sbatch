@@ -27,7 +27,7 @@ set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
 
 # ---- EDIT: the Python of the environment with requirements.txt installed ------------------------------------
-PYTHON=${PYTHON:-$HOME/miniforge3/envs/dla/bin/python}
+PYTHON=${PYTHON:-$HOME/miniforge3/envs/dla-jax/bin/python}
 # --------------------------------------------------------------------------------------------------------------
 CONFIG=${CONFIG:-config.yaml}
 
