@@ -1,0 +1,13 @@
+# Python >= 3.12 (required by jax 0.12). The versions the training code was tested with.
+#
+# CUDA 12 wheels on purpose: they need NVIDIA driver >= 525, which all six 10-GPU nodes have. The CUDA 13
+# wheels (jax[cuda13]) need driver >= 580 and would only work on arwen and belegost.
+# The wheels bring their own CUDA / cuDNN libraries; do not install PyTorch into the same environment.
+#
+#   conda create -n dla-jax python=3.12 && conda activate dla-jax && pip install -r requirements.txt
+jax[cuda12]==0.12.1
+flax==0.12.12
+optax==0.2.9
+numpy>=2.2
+wandb>=0.31
+pyyaml

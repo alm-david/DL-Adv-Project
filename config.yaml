@@ -1,28 +1,101 @@
-globals:
-  device: "cuda"
-  seed: 42
+# Training grid for SiT / REPA / REG / ReDi.
+#
+# One model is trained per combination of
+#     datasets x backbones x seeds x (sit, repa per lambda schedule, reg per lambda schedule, redi)
+# With the values below: 2 x 1 x 1 x (1 + 2 + 2 + 1) = 12 models.  `python launch.py config.yaml --dry-run` lists them.
+# Any value can be overridden on the command line:  --set train.num_steps=2000 grid.seeds=[0,1,2]
+#
+# Comments marked [paper] give the value stated in the papers, [SiT] the value of the SiT reference code,
+# [choice] a value the papers do not specify (see NOTES.md).
+
+experiment: sit-s-repro          # W&B group and sub-folder of output_dir. Use a new name for a new set of runs.
+
+grid:
+  datasets: [imagenette, food101]        # imagenette, food101, or both
+  backbones: [SiT-S/2]                   # names from SiT_configs in SiT.py; every backbone is trained with every method
+  methods: [sit, repa, reg, redi]        # sit = plain SiT baseline
+  seeds: [0]                             # one model per seed
+  lambda_schedules:                      # alignment weight lambda of REPA and REG as a function of the training step.
+    - {name: const, type: constant, value: 0.5}             # [paper] lambda = 0.5 throughout
+    - {name: linear, type: linear, start: 0.5, end: 0.0}    # straight line from 0.5 to 0 over the whole run
+    #   REPA and REG train one model per entry; keep a single entry to train only that one.
+    #   linear also takes begin_step (default 0) and end_step (default train.num_steps).
+
+data:
+  dir: /Midgard/home/davialm/DL-Adv-Project/data   # <dir>/<dataset>/<split>_{vae,<encoder>,labels}.npy and classes.txt
+  local_copy: /local_storage/users/$USER/DL-Adv-Project/data   # launch.py copies the files it needs to this folder on
+                                 #   the node's SSD and trains from there (faster than the NAS); null = read from `dir`
+  encoder: dinov2_s              # suffix of the feature files written by encode_data.py ([paper] DINOv2-B)
+  latent_scale: 0.18215          # [SiT] SD-VAE scaling factor
+  sample_posterior: true         # [SiT] true: latent = mean + std * eps, drawn anew at every step; false: latent = mean
+
+output_dir: /Midgard/home/davialm/DL-Adv-Project/runs    # <output_dir>/<experiment>/<run>/ (resume state, final model, log)
+
+model:                           # SiT arguments shared by all methods; the backbone sets depth, width, heads, patch size
+  input_size: 32                 # latent resolution (256 px images)
+  in_channels: 4
+  class_dropout_prob: 0.1        # [SiT] label dropout, needed for classifier-free guidance at evaluation
+  learn_sigma: true              # [SiT] default of the reference model; the extra output channels are discarded
+
+train:                           # shared by all datasets, backbones, methods and seeds
+  num_steps: 100000              # [choice] optimizer steps per model ([paper] 400K+ on ImageNet)
+  batch_size: 256                # [paper]
+  microbatch_size: 32            # samples per forward/backward pass on one GPU. The gradient is accumulated over
+                                 #   batch_size / microbatch_size passes, so this only trades memory for speed. It is
+                                 #   halved automatically if the first step runs out of GPU memory.
+  learning_rate: 1.0e-4          # [paper] constant
+  adam_b1: 0.9                   # [paper]
+  adam_b2: 0.999                 # [paper]
+  adam_eps: 1.0e-8               # [SiT] (PyTorch default)
+  weight_decay: 0.0              # [paper]
+  grad_clip_norm: 1.0            # [choice] REPA clips gradients but gives no threshold; null = no clipping (as SiT)
+  ema_decay: 0.9999              # [SiT]
+  matmul_precision: default      # default: TF32 matmuls on RTX 3080, float32 on 2080 Ti (as SiT's allow_tf32);
+                                 #   highest: strict float32 everywhere (slower on the 3080)
+
+sit: {}                          # the baseline has no parameters of its own
+
+repa:
+  encoder_depth: 4               # alignment depth. [paper] 4 for B, 8 for L / XL; [choice] 4 for S (12 blocks, as B).
+                                 #   Per backbone: encoder_depth: {SiT-S/2: 4, SiT-B/2: 4, SiT-L/2: 8, SiT-XL/2: 8}
+  projector_dim: 1024            # [choice] width of the projection MLP's hidden layers (default of REPA.py)
+
+reg:
+  encoder_depth: 4               # as repa
+  projector_dim: 1024            # [choice] as repa
+  beta: 0.03                     # [paper] weight of the class-token velocity loss
+
+redi:
+  z_channels: 8                  # [paper] number of PCA components
+  merge_tokens: true             # [paper] default: embeddings are summed; false: separate tokens (2x the sequence length)
+  lambda_z: 1.0                  # [paper]
+  z_drop_prob: 0.2               # [paper] p_drop for Representation Guidance; 0 = never drop z
+  pca_normalize: none            # [choice] none | global | component (see ReDi.fit_pca)
+  pca_num_images: null           # [choice] images used to fit the PCA; null = the whole training split ([paper] 76,800)
+
+dataset_overrides: {}            # values that differ for one dataset, e.g. {imagenette: {train: {num_steps: 50000}}}
+
+logging:
+  log_every: 100                 # steps between logs of the training losses (averages over the batches since the last
+                                 #   log). Nothing is evaluated during training: no validation loss, no generation.
+
+checkpoint:
+  state_every: 2000              # steps between saves of the resume state (one local file per run, overwritten)
+  artifact_every: 20000          # steps between model checkpoints uploaded to W&B; the final model is always uploaded
+  keep_local: false              # keep the intermediate checkpoints on disk after their upload
+  save_raw_params: true          # checkpoints hold the raw weights next to the EMA weights; false halves their size
 
 wandb:
-  project: "DL-Adv-Project"
-  upload_ckpt: false
+  project: DL-Adv-Project
+  entity: null                   # null = your default W&B entity
+  mode: online                   # online | offline | disabled
+  log_code: true                 # upload the .py / .yaml / .sbatch files of this folder with every run
 
-train:
-  batch_size: 64
-  lr: 1.0e-4
-  num_epochs: 10
-  weight_decay: 0.0
-  grad_clip: 1.0
-  ema_decay: 0.999
-  log_every: 1000
-  ckpt_every: 10000
-
-models:
-  backbones: ["SiT-S/2", "SiT-S/8"]
-  REPA:
-    enabled: true
-
-  REG: 
-    enabled: true
-  ReDi:
-    enabled: true
-  align_coeff_schedules: []
+hardware:
+  gpus_per_model: auto           # auto: one GPU per model; when fewer models than GPUs are left they share all GPUs
+                                 #   evenly (e.g. 12 models on 10 GPUs: 10 x 1 GPU, then 2 x 5 GPUs). Or an integer.
+  share_wait_minutes: 20         # auto only: GPUs whose run finishes within this time count as "about to be free";
+                                 #   the last runs wait for them so that they can share all of them
+  mem_fraction: 0.9              # share of each GPU's memory that JAX reserves
+  max_restarts: 2                # times a crashed run is restarted (from its last saved state) before it is given up
+  require_gpu: true              # refuse to train on CPU if JAX does not see a GPU
