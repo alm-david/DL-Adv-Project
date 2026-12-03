@@ -42,10 +42,10 @@ def artifact_name(run):
 
 def build_model(run):
     """The flax module of a run. `run` is the resolved config with data.num_classes / data.feature_dim filled in."""
-    from SiT import SiT, SiT_configs
-    from REPA import REPA
-    from REG import REG
-    from ReDi import ReDi
+    from modeling.SiT import SiT, SiT_configs
+    from modeling.REPA import REPA
+    from modeling.REG import REG
+    from modeling.ReDi import ReDi
 
     spec, method = run["run"], run["run"]["method"]
     if spec["backbone"] not in SiT_configs:
@@ -94,7 +94,7 @@ def save_checkpoint(folder, run, step, params, ema_params, classes, pca=None):
     np.savez(tmp / "ema_params.npz", **flatten(ema_params))
     (tmp / "classes.txt").write_text("\n".join(classes) + "\n")
     if pca is not None:
-        from ReDi import save_pca
+        from modeling.ReDi import save_pca
 
         save_pca(str(tmp / "pca.npz"), pca)
     shutil.rmtree(folder, ignore_errors=True)
@@ -121,7 +121,7 @@ def load_checkpoint(folder):
 
     pca = None
     if (folder / "pca.npz").exists():
-        from ReDi import load_pca
+        from modeling.ReDi import load_pca
 
         pca = load_pca(str(folder / "pca.npz"))
     return dict(
