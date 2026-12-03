@@ -238,6 +238,8 @@ def main():
                 "which the compute nodes share) or set WANDB_API_KEY; or use --set wandb.mode=offline.")
             if not args.dry_run:
                 return 1
+            
+        wandb.teardown()
 
     hw = cfg["hardware"]
     if pending:
@@ -261,6 +263,7 @@ def main():
         command = [sys.executable, "-u", str(HERE / "train.py"), str(Path(args.config).resolve()), "--run", job.name]
         command += ["--set", *overrides]
         env = dict(os.environ)
+        env.pop("WANDB_SERVICE", None)
         if args.cpu:
             command += ["--cpu-devices", str(len(slot))]
         else:
