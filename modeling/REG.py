@@ -1,8 +1,8 @@
 import jax.numpy as jnp
 import flax.linen as nn
 
-from SiT import SiT, apply_cfg
-from REPA import REPA
+from modeling.SiT import SiT, apply_cfg
+from modeling.REPA import REPA
 
 # The subclasses reuse SiT's layers but deliberately change the signature and return type
 # of `__call__` / `forward_with_cfg` (extra inputs, extra outputs), so they are not drop-in

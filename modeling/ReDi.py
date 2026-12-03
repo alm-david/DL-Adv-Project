@@ -5,7 +5,7 @@ import jax
 import jax.numpy as jnp
 import flax.linen as nn
 
-from SiT import PatchEmbedding, SiT, apply_cfg
+from modeling.SiT import PatchEmbedding, SiT, apply_cfg
 
 # The subclasses reuse SiT's layers but deliberately change the signature and return type
 # of `__call__` / `forward_with_cfg` (extra inputs, extra outputs), so they are not drop-in
