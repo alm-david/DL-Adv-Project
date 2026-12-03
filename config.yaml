@@ -70,7 +70,7 @@ redi:
   merge_tokens: true             # [paper] default: embeddings are summed; false: separate tokens (2x the sequence length)
   lambda_z: 1.0                  # [paper]
   z_drop_prob: 0.2               # [paper] p_drop for Representation Guidance; 0 = never drop z
-  pca_normalize: none            # [choice] none | global | component (see ReDi.fit_pca)
+  pca_normalize: global          # [choice] none | global | component (see ReDi.fit_pca)
   pca_num_images: null           # [choice] images used to fit the PCA; null = the whole training split ([paper] 76,800)
 
 dataset_overrides: {}            # values that differ for one dataset, e.g. {imagenette: {train: {num_steps: 50000}}}
