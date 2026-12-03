@@ -40,7 +40,7 @@ model:                           # SiT arguments shared by all methods; the back
 train:                           # shared by all datasets, backbones, methods and seeds
   num_steps: 50000              # [choice] optimizer steps per model ([paper] 400K+ on ImageNet)
   batch_size: 256                # [paper]
-  microbatch_size: 32            # samples per forward/backward pass on one GPU. The gradient is accumulated over
+  microbatch_size: 16            # samples per forward/backward pass on one GPU. The gradient is accumulated over
                                  #   batch_size / microbatch_size passes, so this only trades memory for speed. It is
                                  #   halved automatically if the first step runs out of GPU memory.
   learning_rate: 1.0e-4          # [paper] constant
