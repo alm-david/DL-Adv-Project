@@ -1,0 +1,94 @@
+# Evaluation of the trained models: FID, sFID, Inception Score, precision and recall computed as in ADM's
+# evaluator (guided-diffusion/evaluations/evaluator.py), plus a few example images, for every checkpoint.
+#
+#     python evaluate.py eval.yaml --list      what was found in W&B and what is already evaluated (no GPU needed)
+#     sbatch eval.sbatch                       evaluate everything that is missing, then write the tables
+#     python evaluate.py eval.yaml --report    only rebuild the tables / image grids from the finished evaluations
+#
+# Any value can be overridden on the command line:  --set sampling.num_samples=1000 select.checkpoints=[50000]
+# Comments marked [paper] give the value stated in the papers, [SiT] the value of the SiT reference code,
+# [ADM] the value of ADM's evaluator, [choice] a value none of them fixes for this setting.
+
+name: adm                        # name of this evaluation. Results go to <output_dir>/<experiment>/<name>/ and to W&B
+                                 #   runs with job type eval-<name>. Use a new name when you change `sampling`,
+                                 #   `metrics`, `reference` or an existing entry of `settings`.
+experiment: sit-s-repro          # the training experiment to evaluate (`experiment` of config.yaml, the W&B group)
+
+wandb:
+  project: DL-Adv-Project
+  entity: null                   # null = your default W&B entity
+  mode: online                   # online | offline | disabled: where the results are logged
+
+source:
+  kind: wandb                    # wandb: the model artifacts <experiment>_<run name> of the project above
+                                 # local: the checkpoints training left on disk, <dir>/<run name>/final and
+                                 #   <dir>/<run name>/checkpoints/step-<n> (only kept with checkpoint.keep_local: true)
+  dir: null                      # kind: local only: <output_dir>/<experiment> of config.yaml
+
+select:
+  runs: ["*"]                    # shell patterns on run names, e.g. ["food101_*"] or ["*_redi_*", "*_sit_*"]
+  checkpoints: all               # all: every uploaded checkpoint (alias step-<n>)
+                                 # final: only the checkpoint with the alias `final`
+                                 # or a list of training steps, e.g. [10000, 50000]
+  weights: ema                   # ema ([paper], the weights the papers evaluate) | raw
+
+data:
+  dir: /Midgard/home/davialm/DL-Adv-Project/data   # <dir>/<dataset>/<split>_images.npy, <split>_labels.npy, classes.txt
+
+output_dir: /Midgard/home/davialm/DL-Adv-Project/eval          # metrics, tables, example images (small files)
+scratch_dir: /local_storage/users/$USER/DL-Adv-Project/eval    # downloaded checkpoints and generated latents; each
+                                 #   model's files are deleted once it is evaluated. null = <output_dir>/.../scratch
+
+settings:                        # every model and checkpoint is evaluated once per entry
+  - {name: nocfg, cfg_scale: 1.0}          # no guidance
+  - {name: cfg1.5, cfg_scale: 1.5}         # [choice] classifier-free guidance; [SiT] 1.5, REPA 1.35 and ReDi 2.4
+                                           #   (both for XL models on ImageNet). Further scales can be added later.
+  # Optional keys of an entry:
+  #   guidance_interval: [0.0, 1.0]   guidance only for t in this range, in sampling.py's time axis (t = 0 noise,
+  #                                   t = 1 data): the papers' interval [0, 0.7] is [0.3, 1.0] here
+  #   methods: [redi]                 evaluate this entry only for these methods
+  #   rep_scale: 1.5                  ReDi's Representation Guidance instead of CFG (needs methods: [redi]), e.g.
+  #                                   {name: rg1.5, rep_scale: 1.5, methods: [redi]}
+
+sampling:
+  num_samples: reference         # reference: one image per image of the reference split, with that split's labels
+                                 #   (food101: 25,250, imagenette: 3,925). Or a number, then labels are class-balanced.
+  seed: 0                        # the same noise is used for every model, checkpoint and setting
+  sampler: sde                   # [paper] sde: Euler-Maruyama as in SiT | ode: Heun
+  num_steps: 250                 # [paper] number of network evaluations (x2 with guidance)
+  last_step_size: 0.04           # [SiT] the SDE is integrated to t = 1 - last_step_size, then one noise-free step
+  diffusion_scale: 1.0           # [paper] 1.0: w_t = sigma_t as written in the papers. [SiT] the reference code's
+                                 #   default setting ("sigma", norm 1) corresponds to 2.0 in sampling.py's formula
+  ode_method: heun               # sampler: ode only (heun | euler)
+  batch_size: 125                # images per forward pass (x2 with guidance). Part of the noise assignment, so it
+                                 #   is fixed for one evaluation name; 125 leaves a wide memory margin on 10 GB
+  shard_size: 5000               # latents are saved every `shard_size` images; an interrupted job resumes there
+
+metrics:
+  inception_batch_size: 64       # images per Inception forward pass (memory only, does not change the numbers)
+  is_split_size: 5000            # [ADM] Inception Score = mean over consecutive splits of this many images
+  is_partial_split: drop         # drop: a last split smaller than is_split_size is left out, unless it is the only
+                                 #   one. keep: [ADM] it is averaged in like the others (25,250 samples: 5 splits
+                                 #   of 5,000 and one of 250, which pulls the score down by a few percent)
+  pr_neighbours: 3               # [ADM] k of the k-nearest-neighbour radii for precision and recall
+
+reference:                       # the real images the samples are compared with: the held-out split of the run's
+                                 #   dataset (food101: test, imagenette: val), all of its images
+  train_baseline: true           # also score real training images (as many as there are samples) against the
+                                 #   reference: the values a perfect model would get, shown in the tables
+
+decode:
+  vae: stabilityai/sd-vae-ft-mse # the VAE of encode_data.py (sd-vae-ft-ema has the same encoder, a different decoder)
+  batch_size: 16                 # latents per VAE decoder pass (memory only: the decoder needs roughly 0.2 GB per
+                                 #   256 px image; lower it if stage 2 runs out of GPU memory, then submit again)
+
+examples:
+  num: 5                         # example images per model, checkpoint and setting; 0 = none
+  seed: 0                        # same noise and classes for every model, so the images can be compared
+  classes: {}                    # per dataset, class names or indices, e.g. {imagenette: [tench, church, 9, 3, 5]};
+                                 #   default: `num` classes spread evenly over the class list
+
+hardware:
+  mem_fraction: 0.9              # share of the GPU's memory that JAX reserves while sampling
+  max_restarts: 1                # times a failed sampling / scoring stage is started again before the model is skipped
+  require_gpu: true              # refuse to run on CPU
