@@ -39,11 +39,15 @@ output_dir: /Midgard/home/davialm/DL-Adv-Project/eval          # metrics, tables
 scratch_dir: /local_storage/users/$USER/DL-Adv-Project/eval    # downloaded checkpoints and generated latents; each
                                  #   model's files are deleted once it is evaluated. null = <output_dir>/.../scratch
 
-settings:                        # every model and checkpoint is evaluated once per entry
-  - {name: nocfg, cfg_scale: 1.0}          # no guidance
-  - {name: cfg1.5, cfg_scale: 1.5}         # [choice] classifier-free guidance; [SiT] 1.5, REPA 1.35 and ReDi 2.4
-                                           #   (both for XL models on ImageNet). Further scales can be added later.
+settings:                        # guidance settings. An entry is evaluated for every model, at the checkpoints it names
+  - {name: nocfg, cfg_scale: 1.0}                        # no guidance, at every checkpoint
+  - {name: cfg1.5, cfg_scale: 1.5, checkpoints: final}   # [choice] classifier-free guidance, final models only.
+                                           #   [SiT] 1.5, REPA 1.35 and ReDi 2.4 (both for XL models on ImageNet).
+  # All five metrics and the example images are written for every entry: they cost seconds once the images exist.
+  # Entries can be added, and `checkpoints` widened, at any time: only what is missing is computed.
   # Optional keys of an entry:
+  #   checkpoints: all | final | [10000, 50000]   where the entry is evaluated (default all; final = the checkpoint
+  #                                   with the alias `final`), within the checkpoints chosen by `select`
   #   guidance_interval: [0.0, 1.0]   guidance only for t in this range, in sampling.py's time axis (t = 0 noise,
   #                                   t = 1 data): the papers' interval [0, 0.7] is [0.3, 1.0] here
   #   methods: [redi]                 evaluate this entry only for these methods

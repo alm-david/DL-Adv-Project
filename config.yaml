@@ -7,13 +7,13 @@
 # Comments marked [paper] give the value stated in the papers, [SiT] the value of the SiT reference code,
 # [choice] a value the papers do not specify (see NOTES.md).
 
-experiment: big-food        # W&B group and sub-folder of output_dir. Use a new name for a new set of runs.
+experiment: food-long       # W&B group and sub-folder of output_dir. Use a new name for a new set of runs.
 
 grid:
   datasets: [food101]        # imagenette, food101, or both
   backbones: [SiT-S/2]                   # names from SiT_configs in SiT.py; every backbone is trained with every method
   methods: [sit, repa, reg, redi]        # sit = plain SiT baseline
-  seeds: [0, 42, 123]                             # one model per seed
+  seeds: [0]                             # one model per seed
   lambda_schedules:                      # alignment weight lambda of REPA and REG as a function of the training step.
     - {name: const, type: constant, value: 0.5}             # [paper] lambda = 0.5 throughout
     - {name: linear, type: linear, start: 0.5, end: 0.0}    # straight line from 0.5 to 0 over the whole run

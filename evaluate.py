@@ -20,6 +20,9 @@ computed again, and a unit interrupted while sampling continues from its saved l
 again simply carries on. Before the first unit, score.py computes the Inception statistics of the real images
 (once per dataset).
 
+Several jobs can work on the same evaluation at once (e.g. on two nodes) if their --only patterns do not overlap:
+the reference statistics are computed by whichever job comes first, and every job logs only its own runs to W&B.
+
 Results: <output_dir>/<experiment>/<name>/   (see evaluation/report.py for the summary files)
     runs/<run>/step-<n>/<setting>/metrics.json, examples.png, examples/<i>_<class>.png
     runs/<run>/step-<n>/log.txt
@@ -33,11 +36,13 @@ import argparse
 import collections
 import fnmatch
 import getpass
+import io
 import json
 import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -51,7 +56,7 @@ from evaluation import report
 
 EXIT_INTERRUPTED = 75
 HERE = Path(__file__).resolve().parent
-SETTING_KEYS = {"name", "cfg_scale", "rep_scale", "guidance_interval", "methods"}
+SETTING_KEYS = {"name", "cfg_scale", "rep_scale", "guidance_interval", "methods", "checkpoints"}
 # Sections that define the numbers of an evaluation: they may not change under the same `name`.
 IDENTITY = ("experiment", "sampling", "metrics", "reference", "decode", "examples")
 NOT_IDENTITY = (("decode", "batch_size"), ("metrics", "inception_batch_size"))  # memory settings, same numbers
@@ -117,6 +122,9 @@ def validate(cfg):
         check(set(s) <= SETTING_KEYS, f"{where}: unknown key(s) {sorted(set(s) - SETTING_KEYS)}, known: {sorted(SETTING_KEYS)}")
         s["cfg_scale"] = float(s.get("cfg_scale", 1.0))
         check(set(s.get("methods") or []) <= set(grid.METHODS), f"{where}: methods must be among {grid.METHODS}")
+        at = s.get("checkpoints", "all")
+        check(at in ("all", "final") or (isinstance(at, list) and all(isinstance(v, int) for v in at)),
+              f"{where}: checkpoints must be all, final or a list of steps like [10000, 50000]")
         if s.get("rep_scale") is not None:
             s["rep_scale"] = float(s["rep_scale"])
             check(s["cfg_scale"] == 1.0, f"{where}: use either cfg_scale or rep_scale (sampling.py does not combine them)")
@@ -132,6 +140,13 @@ def validate(cfg):
     check(smp["batch_size"] > 0 and smp["shard_size"] % smp["batch_size"] == 0, "sampling.shard_size must be a multiple of sampling.batch_size")
     check(cfg["metrics"]["is_partial_split"] in ("keep", "drop"), "metrics.is_partial_split must be keep or drop")
     check(cfg["examples"]["num"] >= 0, "examples.num must be 0 or more")
+
+
+def write_atomic(path, data):
+    """Write bytes via a temporary file of this process: another job on the same evaluation never sees half a file."""
+    tmp = path.with_name(f"{path.name}.{socket.gethostname()}.{os.getpid()}.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
 
 
 def results_dir(cfg):
@@ -151,12 +166,16 @@ def scoring_config(cfg):
 
 def check_identity(cfg, results):
     """Refuse to mix numbers computed with different parameters under one evaluation name."""
-    current = json.loads(json.dumps({k: cfg[k] for k in IDENTITY} | {"weights": cfg["select"]["weights"], "settings": {s["name"]: s for s in cfg["settings"]}}))
+    settings = {s["name"]: {k: v for k, v in s.items() if k != "checkpoints"} for s in cfg["settings"]}  # where a setting is
+    #   evaluated (its `checkpoints`) is a selection like select.checkpoints, so it may change
+    current = json.loads(json.dumps({k: cfg[k] for k in IDENTITY} | {"weights": cfg["select"]["weights"], "settings": settings}))
     for section, key in NOT_IDENTITY:
         current[section].pop(key)
     path = results / "config.json"
     if path.exists():
         stored = json.loads(path.read_text())
+        for setting in stored["settings"].values():
+            setting.pop("checkpoints", None)
         old_settings, new_settings = stored.pop("settings"), current.pop("settings")
         changes = grid.diff(stored, current) + grid.diff({k: v for k, v in old_settings.items() if k in new_settings},
                                                          {k: v for k, v in new_settings.items() if k in old_settings}, "settings.")
@@ -165,7 +184,7 @@ def check_identity(cfg, results):
                              + "\n  Give the changed evaluation a new `name` (or delete that folder).")
         current["settings"] = old_settings | new_settings
     results.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(current, indent=2))
+    write_atomic(path, json.dumps(current, indent=2).encode())
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -291,7 +310,13 @@ class Unit:
         self.results = results / "runs" / self.run / f"step-{self.step:08d}"
         self.folder = scratch / self.run / f"step-{self.step:08d}"
         method = self.train["method"]
-        self.settings = [s for s in cfg["settings"] if not s.get("methods") or method in s["methods"]]
+
+        def applies(setting):  # a setting can be limited to some methods and to some checkpoints
+            at = setting.get("checkpoints", "all")
+            return (not setting.get("methods") or method in setting["methods"]) and (
+                at == "all" or (at == "final" and found["final"]) or (isinstance(at, list) and self.step in at))
+
+        self.settings = [s for s in cfg["settings"] if applies(s)]
         self.todo = [s for s in self.settings if not (self.results / s["name"] / "metrics.json").exists()]
         self.stage, self.proc, self.gpu, self.log_file, self.started, self.restarts = None, None, None, None, None, 0
 
@@ -390,7 +415,8 @@ def main():
         cfg["hardware"]["require_gpu"] = False
     results, scratch = results_dir(cfg), scratch_dir(cfg)
 
-    def finish_report(to_wandb=True):
+    def finish_report(to_wandb=True, runs=None):
+        """Rebuild the summary from all results on disk. runs: log only these runs' results to W&B (None: all)."""
         references = {}
         for path in sorted((results / "reference").glob("*.json")):
             info = json.loads(path.read_text())
@@ -404,7 +430,8 @@ def main():
             return
         try:
             for run in sorted({r["run"] for r in rows}):
-                report.log_run(cfg, results, run)
+                if runs is None or run in runs:  # another job may be logging the other runs right now
+                    report.log_run(cfg, results, run)
             report.log_summary(cfg, results, rows, agg, grids)
         except Exception as error:
             log(f"WARNING: logging to W&B failed ({type(error).__name__}: {error}); `python evaluate.py {args.config} --report` tries again")
@@ -428,6 +455,7 @@ def main():
         log(f"ERROR: no checkpoint of experiment '{cfg['experiment']}' matches `select` (source: {cfg['source']['kind']})")
         return 1
     units = [Unit(cfg, f, results, scratch) for f in found]
+    mine = {u.run for u in units}
     print_overview(cfg, found, units)
     if args.list:
         return 0
@@ -436,7 +464,7 @@ def main():
     # Latest checkpoints first, so the most important numbers exist first; within a step the biggest datasets first.
     pending = sorted((u for u in units if u.todo), key=lambda u: (-u.step, u.train["dataset"] != "food101", u.run))
     if not pending:
-        finish_report()
+        finish_report(runs=mine)
         return 0
 
     gpus = [f"cpu{i}" for i in range(args.cpu)] if args.cpu else visible_gpus()
@@ -453,7 +481,10 @@ def main():
             return 1
         (results / "labels").mkdir(parents=True, exist_ok=True)
         info["labels_file"] = results / "labels" / f"{dataset}.npy"
-        np.save(info["labels_file"], info["labels"])
+        if not (info["labels_file"].exists() and np.array_equal(np.load(info["labels_file"]), info["labels"])):
+            buffer = io.BytesIO()
+            np.save(buffer, info["labels"])
+            write_atomic(info["labels_file"], buffer.getvalue())
 
     if cfg["wandb"]["mode"] == "online" or cfg["source"]["kind"] == "wandb":
         import wandb
@@ -525,16 +556,49 @@ def main():
             log("ERROR: stage 2 cannot run. It needs torch (with CUDA), diffusers, torch-fidelity, scipy and pillow in the "
                 "environment given by --torch-python / PYTHON_TORCH.")
         return EXIT_INTERRUPTED if stop["signal"] else 1
-    jobs = []
-    for dataset, info in infos.items():
-        job = reference_job(cfg, info, results)
-        if job:
+    # Two jobs can work on one evaluation (disjoint --only patterns). The statistics of a dataset are computed by
+    # the job that creates its lock folder first; the other one waits for the result.
+    told = False
+    while True:
+        jobs, locks, busy = [], [], []
+        for dataset, info in infos.items():
+            job = reference_job(cfg, info, results)
+            if not job:
+                continue
+            lock = Path(job["out"]).with_suffix(".lock")
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                lock.mkdir()
+            except FileExistsError:
+                try:
+                    if time.time() - lock.stat().st_mtime > 3600:  # left behind by a job that was killed
+                        lock.rmdir()
+                except OSError:
+                    pass
+                busy.append(dataset)
+                continue
+            locks.append(lock)
             job_file = scratch / f"reference_{dataset}.json"
             job_file.write_text(json.dumps(job))
             jobs.append((f"reference statistics of {dataset}/{info['split']}", [args.torch_python, "-u", "-m", "evaluation.score", "reference", str(job_file)],
                          results / "logs" / f"reference_{dataset}.txt"))
-    if jobs and not run_blocking(jobs):
-        return EXIT_INTERRUPTED if stop["signal"] else 1
+        try:
+            if jobs and not run_blocking(jobs):
+                return EXIT_INTERRUPTED if stop["signal"] else 1
+        finally:
+            for lock in locks:
+                try:
+                    lock.rmdir()
+                except OSError:
+                    pass
+        if not busy:
+            break
+        if stop["signal"]:
+            return EXIT_INTERRUPTED
+        if not told:
+            log(f"waiting for another job to finish the reference statistics of {', '.join(busy)}")
+            told = True
+        time.sleep(1.0 if args.cpu else 15.0)
 
     # ---- the units ----
     def start(unit, stage):
@@ -609,7 +673,7 @@ def main():
     log(f"summary: {counts['finished']} unit(s) finished, {counts['interrupted']} to be continued, {len(counts['failed'])} failed")
     for name in counts["failed"]:
         log(f"  failed: {name}")
-    finish_report(to_wandb=not stop["signal"])
+    finish_report(to_wandb=not stop["signal"], runs=mine)
     if counts["failed"]:
         return 1
     return EXIT_INTERRUPTED if counts["interrupted"] else 0

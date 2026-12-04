@@ -11,6 +11,7 @@ clamp(127.5 * x + 128, 0, 255) cast to uint8.
 """
 import json
 import os
+import socket
 import sys
 import time
 from pathlib import Path
@@ -29,7 +30,7 @@ def log(*args):
 def write_json(path, obj):
     """Write via a temporary file, so that a file that exists is always complete."""
     path = Path(path)
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(f"{path.name}.{socket.gethostname()}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(obj, indent=2))
     os.replace(tmp, path)
 
@@ -175,7 +176,7 @@ def reference(job):
 
     out = Path(job["out"])
     out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_name(out.name + ".tmp.npz")
+    tmp = out.with_name(f"{out.name}.{socket.gethostname()}.{os.getpid()}.tmp.npz")
     np.savez(tmp, **ref)
     os.replace(tmp, out)
     write_json(out.with_suffix(".json"), info)  # written last: its presence marks the reference as complete
