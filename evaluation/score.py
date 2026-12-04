@@ -5,7 +5,7 @@ Inception features, compute the metrics and write the example images. Started by
     python -m evaluation.score reference <job.json>    statistics of the real images of one dataset split
     python -m evaluation.score unit <unit folder>      metrics and example images of one sampled checkpoint
 
-Needs: torch, diffusers, torch-fidelity, scipy, pillow, numpy. No jax, no wandb.
+Needs: torch, diffusers, torch-fidelity, scipy, pillow, numpy. No jax, no wandb, no torchvision.
 Images are decoded as in SiT's sample_ddp.py: vae.decode(latent / latent_scale), then
 clamp(127.5 * x + 128, 0, 255) cast to uint8.
 """
@@ -115,13 +115,10 @@ def score_features(feats, ref, scoring, device):
 
 
 def prepare(job):
-    import diffusers
-    import PIL
-    import scipy
-    import torch_fidelity
+    from importlib.metadata import version
 
-    log(f"python {sys.version.split()[0]} ({sys.executable}), diffusers {diffusers.__version__}, "
-        f"torch-fidelity {torch_fidelity.__version__}, scipy {scipy.__version__}, numpy {np.__version__}, pillow {PIL.__version__}")
+    log(f"python {sys.version.split()[0]} ({sys.executable}), " + ", ".join(
+        f"{name} {version(name)}" for name in ("diffusers", "torch-fidelity", "scipy", "numpy", "pillow")))
     device = get_device(job["require_gpu"])
     scorer = Scorer(job["scoring"], device)
     size = job.get("latent_size", 32)

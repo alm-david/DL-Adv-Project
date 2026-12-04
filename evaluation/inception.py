@@ -13,20 +13,43 @@ weight conversion table the TensorFlow scope mixed_6/conv is the module Mixed_6d
 mixed_6/conv:0 is that block's output after batch norm and ReLU, i.e. what the module returns.
 The order of the 2023 values differs from ADM's (channel-first here), which does not change the Frechet distance.
 
-Needs: torch, torch-fidelity (pip install torch-fidelity). The weights (about 90 MB) are downloaded from
-torch-fidelity's GitHub release on first use and cached by torch.hub.
+Needs: torch, torch-fidelity (pip install --no-deps torch-fidelity). The weights (about 90 MB) are downloaded
+from torch-fidelity's GitHub release on first use and cached by torch.hub.
+torchvision is not needed: see `_inception_class`.
 """
+import importlib
+import importlib.util
+import sys
+import types
+
 import torch
 
 SPATIAL_CHANNELS = 7
 
 
+def _inception_class():
+    """
+    torch-fidelity's FeatureExtractorInceptionV3, imported without running the package's __init__.py.
+
+    `import torch_fidelity` imports all of its feature extractors and with them torchvision, which the Inception
+    module does not use (it needs torch only). An environment whose torchvision does not match its PyTorch fails
+    at that import. So the package is registered as an empty shell that only knows its folder, and Python then
+    loads just the modules the Inception extractor asks for.
+    """
+    if "torch_fidelity" not in sys.modules:
+        spec = importlib.util.find_spec("torch_fidelity")  # locates the package without importing it
+        if spec is None or not spec.submodule_search_locations:
+            raise ImportError("torch-fidelity is not installed in this environment: pip install --no-deps torch-fidelity")
+        shell = types.ModuleType("torch_fidelity")
+        shell.__path__ = list(spec.submodule_search_locations)
+        sys.modules["torch_fidelity"] = shell
+    return importlib.import_module("torch_fidelity.feature_extractor_inceptionv3").FeatureExtractorInceptionV3
+
+
 class InceptionFeatures:
     def __init__(self, device, weights_path=None):
-        from torch_fidelity.feature_extractor_inceptionv3 import FeatureExtractorInceptionV3
-
         self.device = device
-        self.net = FeatureExtractorInceptionV3("inception-v3-compat", ["2048", "logits_unbiased"],
+        self.net = _inception_class()("inception-v3-compat", ["2048", "logits_unbiased"],
                                                feature_extractor_weights_path=weights_path).to(device).eval()
         self._spatial = None
         self.net.Mixed_6d.branch1x1.register_forward_hook(self._keep_spatial)

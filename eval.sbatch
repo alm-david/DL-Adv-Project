@@ -27,21 +27,28 @@ cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
 # Sampling runs in the JAX environment of training (it also needs pillow: pip install pillow).
 PYTHON=${PYTHON:-$HOME/miniforge3/envs/dla-jax/bin/python}
 # Decoding and metrics run in a PyTorch environment: torch with CUDA, diffusers (the one of encode_data.py), plus
-#   pip install torch-fidelity scipy pillow
+#   pip install --no-deps torch-fidelity; pip install scipy pillow     (torchvision is not needed)
 export PYTHON_TORCH=${PYTHON_TORCH:-$HOME/miniforge3/envs/dla-torch/bin/python}
 # --------------------------------------------------------------------------------------------------------------
 CONFIG=${CONFIG:-eval.yaml}
 
 echo "job ${SLURM_JOB_ID:-none} on $(hostname), $(date)"
 nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv,noheader || true
-if ! "$PYTHON" -c "import jax, flax, wandb, yaml, numpy" 2>/dev/null; then
-    echo "ERROR: '$PYTHON' cannot import jax / flax / wandb / yaml. Edit PYTHON in eval.sbatch."
+# The import errors of these checks are shown (not hidden), so the log says what exactly is wrong.
+if ! "$PYTHON" -c "import jax, flax, wandb, yaml, numpy"; then
+    echo "ERROR: '$PYTHON' cannot import jax / flax / wandb / yaml / numpy (see the message above). Edit PYTHON in eval.sbatch."
     exit 1
 fi
 "$PYTHON" -c "import PIL" 2>/dev/null || echo "WARNING: no pillow in '$PYTHON': image grids and W&B images will be skipped (pip install pillow)"
-if ! "$PYTHON_TORCH" -c "import torch, diffusers, torch_fidelity, scipy, PIL, numpy" 2>/dev/null; then
-    echo "ERROR: '$PYTHON_TORCH' cannot import torch / diffusers / torch_fidelity / scipy / PIL."
-    echo "       Edit PYTHON_TORCH in eval.sbatch, or install what is missing: pip install torch-fidelity scipy pillow"
+if ! "$PYTHON_TORCH" -c "
+import torch, scipy, PIL, numpy
+from diffusers.models import AutoencoderKL
+from evaluation.inception import _inception_class
+_inception_class()
+"; then
+    echo "ERROR: '$PYTHON_TORCH' cannot import what decoding and scoring need (see the message above):"
+    echo "       torch, diffusers, torch-fidelity, scipy, pillow, numpy. torchvision is not needed."
+    echo "       Edit PYTHON_TORCH in eval.sbatch, or install what is missing, e.g. pip install --no-deps torch-fidelity"
     exit 1
 fi
 
