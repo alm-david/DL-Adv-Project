@@ -2,19 +2,18 @@
 #
 # One model is trained per combination of
 #     datasets x backbones x seeds x (sit, repa per lambda schedule, reg per lambda schedule, redi)
-# With the values below: 2 x 1 x 1 x (1 + 2 + 2 + 1) = 12 models.  `python launch.py config.yaml --dry-run` lists them.
 # Any value can be overridden on the command line:  --set train.num_steps=2000 grid.seeds=[0,1,2]
 #
 # Comments marked [paper] give the value stated in the papers, [SiT] the value of the SiT reference code,
 # [choice] a value the papers do not specify (see NOTES.md).
 
-experiment: sit-s-repro          # W&B group and sub-folder of output_dir. Use a new name for a new set of runs.
+experiment: big-food        # W&B group and sub-folder of output_dir. Use a new name for a new set of runs.
 
 grid:
-  datasets: [imagenette, food101]        # imagenette, food101, or both
+  datasets: [food101]        # imagenette, food101, or both
   backbones: [SiT-S/2]                   # names from SiT_configs in SiT.py; every backbone is trained with every method
   methods: [sit, repa, reg, redi]        # sit = plain SiT baseline
-  seeds: [0]                             # one model per seed
+  seeds: [0, 42, 123]                             # one model per seed
   lambda_schedules:                      # alignment weight lambda of REPA and REG as a function of the training step.
     - {name: const, type: constant, value: 0.5}             # [paper] lambda = 0.5 throughout
     - {name: linear, type: linear, start: 0.5, end: 0.0}    # straight line from 0.5 to 0 over the whole run
@@ -38,7 +37,7 @@ model:                           # SiT arguments shared by all methods; the back
   learn_sigma: true              # [SiT] default of the reference model; the extra output channels are discarded
 
 train:                           # shared by all datasets, backbones, methods and seeds
-  num_steps: 50000              # [choice] optimizer steps per model ([paper] 400K+ on ImageNet)
+  num_steps: 100000              # [choice] optimizer steps per model ([paper] 400K+ on ImageNet)
   batch_size: 256                # [paper]
   microbatch_size: 16            # samples per forward/backward pass on one GPU. The gradient is accumulated over
                                  #   batch_size / microbatch_size passes, so this only trades memory for speed. It is
@@ -81,9 +80,9 @@ logging:
 
 checkpoint:
   state_every: 2000              # steps between saves of the resume state (one local file per run, overwritten)
-  artifact_every: 10000          # steps between model checkpoints uploaded to W&B; the final model is always uploaded
+  artifact_every: 20000          # steps between model checkpoints uploaded to W&B; the final model is always uploaded
   keep_local: false              # keep the intermediate checkpoints on disk after their upload
-  save_raw_params: true          # checkpoints hold the raw weights next to the EMA weights; false halves their size
+  save_raw_params: false          # checkpoints hold the raw weights next to the EMA weights; false halves their size
 
 wandb:
   project: DL-Adv-Project
