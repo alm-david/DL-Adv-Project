@@ -37,8 +37,8 @@ model:                           # SiT arguments shared by all methods; the back
   learn_sigma: true              # [SiT] default of the reference model; the extra output channels are discarded
 
 train:                           # shared by all datasets, backbones, methods and seeds
-  num_steps: 100000              # [choice] optimizer steps per model ([paper] 400K+ on ImageNet)
-  batch_size: 256                # [paper]
+  num_steps: 400000              # [choice] optimizer steps per model ([paper] 400K+ on ImageNet)
+  batch_size: 64                # [paper uses 256]
   microbatch_size: 16            # samples per forward/backward pass on one GPU. The gradient is accumulated over
                                  #   batch_size / microbatch_size passes, so this only trades memory for speed. It is
                                  #   halved automatically if the first step runs out of GPU memory.
@@ -80,7 +80,7 @@ logging:
 
 checkpoint:
   state_every: 2000              # steps between saves of the resume state (one local file per run, overwritten)
-  artifact_every: 20000          # steps between model checkpoints uploaded to W&B; the final model is always uploaded
+  artifact_every: 80000          # steps between model checkpoints uploaded to W&B; the final model is always uploaded
   keep_local: false              # keep the intermediate checkpoints on disk after their upload
   save_raw_params: false          # checkpoints hold the raw weights next to the EMA weights; false halves their size
 

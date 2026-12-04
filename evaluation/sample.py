@@ -51,8 +51,25 @@ def load(job, folder):
     ref = job["checkpoint"]
     if ref["kind"] == "local":
         return checkpoint.load_checkpoint(ref["path"])
-    return checkpoint.load_from_wandb(ref["name"], ref["version"], project=ref["project"], entity=ref["entity"],
-                                      root=str(folder / "checkpoint"))
+    root, t0 = str(folder / "checkpoint"), time.time()
+    if job["weights"] == "ema":
+        # The raw weights (params.npz) are half of the artifact and are not used: leave them on the server.
+        try:
+            import wandb
+
+            artifact = wandb.Api().artifact(f"{ref['entity']}/{ref['project']}/{ref['name']}:{ref['version']}", type="model")
+            names = [name for name in artifact.manifest.entries if name != "params.npz"]
+            log(f"downloading {', '.join(names)} of {ref['name']}:{ref['version']}")
+            for name in names:
+                artifact.get_entry(name).download(root=root)
+            ckpt = checkpoint.load_checkpoint(root)
+            log(f"checkpoint ready after {time.time() - t0:.0f} s")
+            return ckpt
+        except Exception as error:  # any surprise here: fall back to the plain download of everything
+            log(f"WARNING: could not download the files one by one ({type(error).__name__}: {error}); downloading the whole artifact")
+    ckpt = checkpoint.load_from_wandb(ref["name"], ref["version"], project=ref["project"], entity=ref["entity"], root=root)
+    log(f"checkpoint ready after {time.time() - t0:.0f} s")
+    return ckpt
 
 
 def sampler_kwargs(job, setting):
