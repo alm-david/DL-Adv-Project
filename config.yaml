@@ -7,10 +7,10 @@
 # Comments marked [paper] give the value stated in the papers, [SiT] the value of the SiT reference code,
 # [choice] a value the papers do not specify (see NOTES.md).
 
-experiment: food-x-long       # W&B group and sub-folder of output_dir. Use a new name for a new set of runs.
+experiment: imagenette-long       # W&B group and sub-folder of output_dir. Use a new name for a new set of runs.
 
 grid:
-  datasets: [food101]        # imagenette, food101, or both
+  datasets: [imagenette]        # imagenette, food101, or both
   backbones: [SiT-S/2]                   # names from SiT_configs in SiT.py; every backbone is trained with every method
   methods: [sit, repa, reg, redi]        # sit = plain SiT baseline
   seeds: [0]                             # one model per seed
